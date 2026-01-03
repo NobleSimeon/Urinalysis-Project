@@ -1,58 +1,128 @@
-from object_detection import UrineStripDetector
-import os
+import cv2
+import time
+import json
+import numpy as np
+
+import config
+from utils.io import ensure_output_folder
+from model.detector import UrineDetector
+from calibration.chart import prepare_reference_mapping
+from strip.segmentation import segment_strip_into_pads
+from strip.analysis import match_lab_to_levels, interpret_match_labels
+from visualization.annotations import save_all_outputs_modular
 
 def main():
-    """Main function to demonstrate the enhanced detector"""
+    ensure_output_folder()
     
-  
-    detector = UrineStripDetector(
-        model_path="runs/detect/train/weights/best.pt",
-        confidence_threshold=0.1  
-    )
+    # Initialize Detector
+    detector = UrineDetector()
+
+    calibrated = False
+    ref_map = {}
+
+    print("Initial calibration attempt...")
+    try:
+        # visualize=True in original saves an image, we keep this behavior 
+        # but it writes to output folder via the imported function logic if triggered
+        ref_map = prepare_reference_mapping(config.CALIBRATION_IMAGE_PATH, expected_rows=len(config.ANALYTE_ORDER), visualize=True)
+        calibrated = True
+        print("Initial calibration successful")
+    except Exception as e:
+        print("Initial calibration failed:", e)
+
+    cap = cv2.VideoCapture(0)
+    if not cap.isOpened():
+        raise RuntimeError("Could not open webcam.")
+
+    last_cal = time.time()
+    print("Press 'c' to force re-calibration, 'q' to quit")
     
-    print("Urine Strip Detector initialized!")
-    print("Options:")
-    print("1. Real-time camera detection")
-    print("2. Single image detection")
-    print("3. Batch image processing")
-    
-    choice = input("Enter your choice (1-3): ")
-    
-    if choice == '1':
-        
-        detector.run_camera_detection(camera_id=0, save_detections=True)
-        
-    elif choice == '2':
-        
-        image_path = input("Enter image path: ")
-        output_path = f"detection_results/annotated_{os.path.basename(image_path)}"
-        
-        annotated_frame, detections = detector.detect_on_image(image_path, output_path)
-        if annotated_frame is not None:
-            print(f"Found {len(detections)} detections")
-            for i, det in enumerate(detections):
-                print(f"  Detection {i+1}: {det['class']} (confidence: {det['confidence']:.2f})")
-        
-    elif choice == '3':
-        # Batch processing
-        input_dir = input("Enter input directory path: ")
-        output_dir = "detection_results/batch_results"
-        os.makedirs(output_dir, exist_ok=True)
-        
-        image_extensions = ['.jpg', '.jpeg', '.png', '.bmp', '.tiff']
-        image_files = [f for f in os.listdir(input_dir) 
-                      if any(f.lower().endswith(ext) for ext in image_extensions)]
-        
-        total_detections = 0
-        for image_file in image_files:
-            image_path = os.path.join(input_dir, image_file)
-            output_path = os.path.join(output_dir, f"annotated_{image_file}")
-            
-            _, detections = detector.detect_on_image(image_path, output_path)
-            total_detections += len(detections)
-            print(f"Processed {image_file}: {len(detections)} detections")
-        
-        print(f"Batch processing completed. Total detections: {total_detections}")
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            continue
+
+        dets = detector.detect(frame, conf=0.35)
+
+        key = cv2.waitKey(1) & 0xFF
+        if key == ord('q'):
+            break
+        force_cal = (key == ord('c'))
+
+        chart_box = next((d for d in dets if d['label'] == config.REF_LABEL), None)
+        strip_box = next((d for d in dets if d['label'] == config.STRIP_LABEL), None)
+
+        # Calibration Logic
+        if (chart_box or force_cal) and (time.time() - last_cal > 1.5):
+            last_cal = time.time()
+            roi = None
+            if chart_box:
+                x,y,w,h = chart_box['bbox']
+                roi = frame[y:y+h, x:x+w]
+            if roi is None:
+                roi = cv2.imread(config.CALIBRATION_IMAGE_PATH)
+            if roi is not None:
+                try:
+                    ref_map = prepare_reference_mapping(roi, expected_rows=len(config.ANALYTE_ORDER), visualize=True)
+                    calibrated = True
+                    print("Re-calibration successful")
+                except Exception as e:
+                    print("Re-calibration failed:", e)
+
+        # Strip Logic
+        if strip_box:
+            x, y, w, h = strip_box['bbox']
+            strip_roi = frame[y:y+h, x:x+w]
+            if strip_roi.size == 0:
+                continue
+
+            pads = segment_strip_into_pads(strip_roi, expected_pads=len(config.ANALYTE_ORDER))
+            print(f"Strip detected → {len(pads)} pads segmented")
+
+            match_results = {}
+            if calibrated and ref_map:
+                for idx, pad in enumerate(pads):
+                    px, py, pw, ph = pad
+                    crop = strip_roi[py:py+ph, px:px+pw]
+                    if crop.size == 0:
+                        continue
+                    ch, cw = crop.shape[:2]
+                    inner_y1 = max(0, int(0.15*ch))
+                    inner_y2 = min(ch, int(0.85*ch))
+                    inner_x1 = max(0, int(0.15*cw))
+                    inner_x2 = min(cw, int(0.85*cw))
+                    inner = crop[inner_y1:inner_y2, inner_x1:inner_x2]
+                    if inner.size == 0:
+                        inner = crop
+                    mean_bgr = cv2.mean(inner)[:3]
+                    mean_lab = cv2.cvtColor(np.uint8([[mean_bgr]]), cv2.COLOR_BGR2LAB)[0][0].astype(float)
+                    analyte = config.ANALYTE_ORDER[idx] if idx < len(config.ANALYTE_ORDER) else f"pad_{idx}"
+                    refs = ref_map.get(analyte, [])
+                    if refs:
+                        best_lbl, best_d = match_lab_to_levels(mean_lab, refs)
+                        match_results[analyte] = (best_lbl, best_d)
+
+                diagnoses, confidences, result_dict = interpret_match_labels(match_results)
+                print("\nDiagnosis Results:")
+                print(json.dumps(result_dict, indent=2))
+
+                # Save everything
+                save_all_outputs_modular(strip_roi, pads, ref_map, match_results, diagnoses, result_dict, confidences)
+            else:
+                print("No calibration → saving segmented strip only")
+                # Pass empty dict for confidences to match signature
+                save_all_outputs_modular(strip_roi, pads, None, {}, [], {}, {})
+
+        # Live view visualization
+        for d in dets:
+            bx, by, bw, bh = d['bbox']
+            cv2.rectangle(frame, (bx, by), (bx+bw, by+bh), (0,255,0), 2)
+            cv2.putText(frame, f"{d['label']} {d['conf']:.2f}", (bx, by-10), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0,255,0), 2)
+
+        cv2.imshow("Urine Strip Diagnosis", frame)
+
+    cap.release()
+    cv2.destroyAllWindows()
 
 if __name__ == "__main__":
     main()

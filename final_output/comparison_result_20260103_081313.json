@@ -1,0 +1,39 @@
+{
+    "timestamp": "20260103_081313",
+    "results": {
+        "Leukocytes": "Large",
+        "Nitrites": "Positive",
+        "Urobilinogen": "64",
+        "Protein": ">=20",
+        "pH": "8.5",
+        "Blood": "Large",
+        "SpecificGravity": "1.000",
+        "Ketone": "1.5",
+        "Bilirubin": "Moderate",
+        "Glucose": ">=500"
+    },
+    "diagnoses": [
+        "Leukocytes: UTI / urinary tract inflammation (leukocytes present) (Large) [conf:0.62]",
+        "Nitrites: Bacteriuria - indicative of urinary tract infection (nitrites positive) (Positive) [conf:0.08]",
+        "Urobilinogen: Elevated urobilinogen - possible liver disease or hemolysis (64) [conf:0.08]",
+        "Protein: Proteinuria - possible kidney damage or disease (>=20) [conf:0.35]",
+        "pH: Abnormal urinary pH - acid-base imbalance (check values) (8.5) [conf:0.61]",
+        "Blood: Hematuria - blood in urine (possible kidney/urinary tract bleeding) (Large) [conf:0.69]",
+        "SpecificGravity: Abnormal urine concentration - check hydration or kidney function (1.000) [conf:0.60]",
+        "Ketone: Ketones present - abnormal fat metabolism (check for diabetes/ketoacidosis) (1.5) [conf:0.60]",
+        "Bilirubin: Bilirubin present - possible liver dysfunction or bile duct problem (Moderate) [conf:0.60]",
+        "Glucose: Glucosuria - elevated urinary glucose (suggestive of diabetes) (>=500) [conf:0.08]"
+    ],
+    "confidences": {
+        "Leukocytes": 0.6209488329129583,
+        "Nitrites": 0.08,
+        "Urobilinogen": 0.08,
+        "Protein": 0.35,
+        "pH": 0.6065701368122229,
+        "Blood": 0.6853856859696636,
+        "SpecificGravity": 0.6,
+        "Ketone": 0.6,
+        "Bilirubin": 0.6,
+        "Glucose": 0.08
+    }
+}
