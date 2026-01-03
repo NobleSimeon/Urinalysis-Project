@@ -84,7 +84,7 @@ def save_all_outputs(strip_roi, pads, ref_map, match_results, diagnoses, result_
     # I will update the signature to accept `confidences`.
     pass 
 
-def save_all_outputs_modular(strip_roi, pads, ref_map, match_results, diagnoses, result_dict, confidences):
+def save_all_outputs_modular(strip_roi, pads, ref_map, match_results, diagnoses, result_dict, confidences, med_summary, lay_summary):
     timestamp = get_timestamp()
 
     # 1. Segmented strip
@@ -117,7 +117,11 @@ def save_all_outputs_modular(strip_roi, pads, ref_map, match_results, diagnoses,
             for idx, (_, plist) in enumerate(ordered_rows):
                 analyte = config.ANALYTE_ORDER[idx] if idx < len(config.ANALYTE_ORDER) else f"custom_{idx}"
                 plist_sorted = sorted(plist, key=lambda p: p['bbox'][0])
-                levels_list = config.ANALYTE_LEVEL_LABELS.get(analyte, [])
+                # --- FIX START ---
+                # Access the new nested dictionary structure
+                analyte_def = config.ANALYTE_DEFINITIONS.get(analyte, {})
+                levels_list = analyte_def.get("labels", [])
+                # --- FIX END ---
                 for j, p in enumerate(plist_sorted):
                     x, y, w, h = p['bbox']
                     cv2.rectangle(annotated_chart, (x, y), (x+w, y+h), (0, 255, 0), 2)
@@ -128,9 +132,10 @@ def save_all_outputs_modular(strip_roi, pads, ref_map, match_results, diagnoses,
             cv2.imwrite(chart_path, annotated_chart)
             print(f"Annotated reference chart saved: {chart_path}")
 
-    # 3. JSON result
     json_data = {
         "timestamp": timestamp,
+        "clinical_summary": med_summary,   # NEW FIELD
+        "patient_summary": lay_summary,    # NEW FIELD
         "results": result_dict,
         "diagnoses": diagnoses,
         "confidences": confidences
